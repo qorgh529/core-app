@@ -11,8 +11,8 @@
 
       <form class="mt-6 space-y-4" th:object="${signupForm}" th:action="@{/signup}" method="post" id="signup-form">
         <div>
-          <label class="vc-label" for="username" th:text="#{username}"></label>
-          <input class="vc-input" type="text" th:field="*{username}" autocomplete="username" />
+          <label class="vc-label" for="username" th:text="#{email.label}"></label>
+          <input class="vc-input" type="email" th:field="*{username}" maxlength="25" autocomplete="username" />
           <span class="vc-field-error" th:if="${#fields.hasErrors('username')}" th:errors="*{username}"></span>
         </div>
         <div>

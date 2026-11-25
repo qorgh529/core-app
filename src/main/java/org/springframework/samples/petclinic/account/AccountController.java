@@ -1,33 +1,23 @@
 package org.springframework.samples.petclinic.account;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import java.nio.charset.StandardCharsets;
+import jakarta.validation.Valid;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ModelAttribute;
-import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
-
-import jakarta.validation.Valid;
 
 @Controller
 class AccountController {
 
 	private final AppUserRepository users;
 
-	private final PasswordEncoder passwordEncoder;
+	private final AccountService accounts;
 
-	private final Clock clock;
-
-	AccountController(AppUserRepository users, PasswordEncoder passwordEncoder, Clock clock) {
+	AccountController(AppUserRepository users, AccountService accounts) {
 		this.users = users;
-		this.passwordEncoder = passwordEncoder;
-		this.clock = clock;
+		this.accounts = accounts;
 	}
 
 	@GetMapping("/login")
@@ -43,27 +33,26 @@ class AccountController {
 
 	@PostMapping("/signup")
 	String signup(@Valid @ModelAttribute("signupForm") SignupForm form, BindingResult result,
-			RedirectAttributes redirectAttributes) {
-		if (!result.hasFieldErrors("username") && this.users.existsByUsername(form.getUsername())) {
+			RedirectAttributes redirect) {
+		String raw = form.getUsername();
+		String username = EmailAddresses.normalize(raw);
+		form.setUsername(username);
+		if (EmailAddresses.hasControlCharacters(raw) || !EmailAddresses.isValid(username))
+			result.rejectValue("username", "signup.username.email");
+		else if (this.users.existsByUsername(username))
 			result.rejectValue("username", "duplicate");
-		}
-		if (result.hasErrors()) {
+		if (form.getPassword() != null && form.getPassword().getBytes(StandardCharsets.UTF_8).length > 72)
+			result.rejectValue("password", "password.tooLong");
+		if (result.hasErrors())
 			return "account/signup";
-		}
-		AppUser user = new AppUser();
-		user.setUsername(form.getUsername());
-		user.setPassword(this.passwordEncoder.encode(form.getPassword()));
-		user.setDisplayName(form.getDisplayName());
-		user.setCreatedAt(LocalDateTime.now(this.clock));
 		try {
-			this.users.saveAndFlush(user);
+			this.accounts.register(form);
 		}
-		catch (DataIntegrityViolationException ex) {
-			// Another request took the same username between the check and the insert
+		catch (AccountService.DuplicateUsernameException ex) {
 			result.rejectValue("username", "duplicate");
 			return "account/signup";
 		}
-		redirectAttributes.addFlashAttribute("messageKey", "signup.done");
+		redirect.addFlashAttribute("messageKey", "signup.doneVerify");
 		return "redirect:/login";
 	}
 

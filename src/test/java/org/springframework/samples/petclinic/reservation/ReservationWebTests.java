@@ -50,6 +50,9 @@ class ReservationWebTests {
 	AppUserRepository users;
 
 	@Autowired
+	org.springframework.samples.petclinic.account.UserEmailRepository emailRows;
+
+	@Autowired
 	TreatmentScheduleRepository schedules;
 
 	@Autowired
@@ -98,11 +101,12 @@ class ReservationWebTests {
 	}
 
 	private String signUpWithoutPets() throws Exception {
-		String username = "web_" + SEQUENCE.incrementAndGet();
+		String username = "web" + SEQUENCE.incrementAndGet() + "@ex.com";
 		this.mockMvc
 			.perform(post("/signup").with(csrf())
 				.param("username", username)
 				.param("password", "password123")
+				.param("email", username + "@example.com")
 				.param("displayName", "Web Tester"))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(redirectedUrl("/login"));
@@ -161,6 +165,9 @@ class ReservationWebTests {
 	@Test
 	void signUpThenLogin() throws Exception {
 		String username = signUp();
+		var email = this.emailRows.findById(this.users.findByUsername(username).orElseThrow().getId()).orElseThrow();
+		email.setVerifiedEmail(username);
+		this.emailRows.saveAndFlush(email);
 		assertThat(this.users.findByUsername(username).orElseThrow().getPassword()).startsWith("$2")
 			.doesNotContain("password123");
 
@@ -179,13 +186,15 @@ class ReservationWebTests {
 			.perform(post("/signup").with(csrf())
 				.param("username", username)
 				.param("password", "password123")
+				.param("email", "again@example.com")
 				.param("displayName", "Again"))
 			.andExpect(status().isOk())
 			.andExpect(model().attributeHasFieldErrors("signupForm", "username"));
 		this.mockMvc
 			.perform(post("/signup").with(csrf())
-				.param("username", "ok_name_" + SEQUENCE.incrementAndGet())
+				.param("username", "ok" + SEQUENCE.incrementAndGet() + "@ex.com")
 				.param("password", "short")
+				.param("email", "weak@example.com")
 				.param("displayName", "Weak"))
 			.andExpect(status().isOk())
 			.andExpect(model().attributeHasFieldErrors("signupForm", "password"));
@@ -472,6 +481,22 @@ class ReservationWebTests {
 				.param("petName", "콩이"))
 			.andExpect(redirectedUrl("/reservations"));
 		assertThat(this.reservations.findById(id).orElseThrow().getPetName()).isEqualTo("콩이");
+	}
+
+	@Test
+	void verifiedUserReturnsToReservationsAfterBooking() throws Exception {
+		String username = signUp();
+		Integer id = users.findByUsername(username).orElseThrow().getId();
+		var email = emailRows.findById(id).orElseThrow();
+		email.setVerifiedEmail(username + "@example.com");
+		emailRows.saveAndFlush(email);
+		Integer scheduleId = openSchedule(2);
+		this.mockMvc
+			.perform(post("/reservations").with(user(username))
+				.with(csrf())
+				.param("scheduleId", scheduleId.toString())
+				.param("petName", "Leo"))
+			.andExpect(redirectedUrl("/reservations"));
 	}
 
 }

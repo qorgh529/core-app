@@ -47,11 +47,12 @@ class MyProfileWebTests {
 	AppUserRepository users;
 
 	private String signUp() throws Exception {
-		String username = "my_" + SEQUENCE.incrementAndGet();
+		String username = "my" + SEQUENCE.incrementAndGet() + "@ex.com";
 		this.mockMvc
 			.perform(post("/signup").with(csrf())
 				.param("username", username)
 				.param("password", "password123")
+				.param("email", username + "@example.com")
 				.param("displayName", "My Tester"))
 			.andExpect(redirectedUrl("/login"));
 		return username;

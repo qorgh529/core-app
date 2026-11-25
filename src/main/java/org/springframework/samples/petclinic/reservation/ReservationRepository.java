@@ -1,6 +1,8 @@
 package org.springframework.samples.petclinic.reservation;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -25,9 +27,15 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
 	 */
 	@Modifying
 	@Query("update Reservation r set r.status = org.springframework.samples.petclinic.reservation.ReservationStatus.CANCELLED, "
-			+ "r.updatedAt = :now where r.id = :id "
+			+ "r.updatedAt = :now where r.id = :id and r.schedule.id = :scheduleId "
 			+ "and r.status = org.springframework.samples.petclinic.reservation.ReservationStatus.BOOKED")
-	int markCancelled(@Param("id") Integer id, @Param("now") LocalDateTime now);
+	int markCancelled(@Param("id") Integer id, @Param("scheduleId") Integer scheduleId,
+			@Param("now") LocalDateTime now);
+
+	@Modifying
+	@Query("delete from Reservation r where r.id = :id "
+			+ "and r.status = org.springframework.samples.petclinic.reservation.ReservationStatus.CANCELLED")
+	int deleteIfCancelled(@Param("id") Integer id);
 
 	@Modifying
 	@Query("update Reservation r set r.status = org.springframework.samples.petclinic.reservation.ReservationStatus.BOOKED, "
@@ -49,5 +57,8 @@ public interface ReservationRepository extends JpaRepository<Reservation, Intege
 	int moveToSchedule(@Param("id") Integer id, @Param("oldScheduleId") Integer oldScheduleId,
 			@Param("newSchedule") TreatmentSchedule newSchedule, @Param("petName") String petName,
 			@Param("memo") String memo, @Param("now") LocalDateTime now);
+
+	@Query("select r from Reservation r join fetch r.schedule s join fetch s.hospital join fetch r.user where r.status = org.springframework.samples.petclinic.reservation.ReservationStatus.BOOKED and s.treatmentDate in :dates")
+	List<Reservation> findBookedOnDates(@Param("dates") Collection<LocalDate> dates);
 
 }

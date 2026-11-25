@@ -6,9 +6,9 @@ Spring PetClinic을 기반으로 확장한 **VetCore 희귀질환 치료 예약 
 
 - **기반 구조:** 원본 패키지 `org.springframework.samples.petclinic` (`model`, `owner`, `system`, `vet`)을 유지하면서 VetCore 도메인 패키지를 확장합니다.
 - **도메인 확장 패키지:**
-  - `account`: 회원/스태프 인증 및 권한 관리 (Spring Security)
-  - `reservation`: 희귀질환 치료 예약 접수·조회·취소 (비즈니스 타임존 `Asia/Seoul`)
-  - `mail`: 예약 알림 메일 발송 연동 (운영 환경 변수 `VETCORE_MAIL_*` 및 DR 스케줄링 제어 연계)
+  - `account`: 이메일 아이디 회원가입·소유 확인(`/verify-email`), 비밀번호 재설정(`/password/forgot`, `/password/reset`), 회원/스태프 인증 및 권한 관리 (Spring Security)
+  - `reservation`: 희귀질환 치료 예약 접수·조회·변경·취소 (비즈니스 타임존 `Asia/Seoul`)
+  - `mail`: 이메일 인증·비밀번호 재설정·예약 알림 메일(`mail_outbox` 기반 재시도 발송, 운영 환경 변수 `VETCORE_MAIL_*` 및 DR 스케줄링 제어 연계)
 - **스키마 관리:** Flyway를 사용하지 않고 `src/main/resources/db/${database}/schema.sql`·`data.sql`의 멱등(idempotent) SQL로 스키마를 관리합니다.
 
 ## 기술 스택 및 요구 사양
