@@ -1,0 +1,163 @@
+# VetCore WAS CI/CD
+# - pull_request(main): build-and-test only (no push)
+# - push(main) / workflow_dispatch: build-and-test -> build-and-dual-push (ECR + Artifact Registry) -> update-gitops-tag
+# Image tag is immutable: sha-<7char>. Never "latest".
+
+name: VetCore CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      overlay:
+        description: "GitOps overlay to update"
+        type: choice
+        options: [aws-dev, aws-prod]
+        default: aws-dev
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_NAME: vetcore/was
+  AWS_REGION: ap-northeast-2
+  GCP_AR_REGISTRY: ${{ vars.GCP_AR_REGISTRY }}
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+          cache: maven
+      - name: Maven compile + test
+        run: ./mvnw -B verify
+
+  build-and-dual-push:
+    needs: build-and-test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+          cache: maven
+
+      - name: Compute immutable tag
+        id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # No Dockerfile in this repo: build the OCI image once with Spring Boot buildpacks.
+      - name: Build image once (spring-boot:build-image)
+        run: |
+          ./mvnw -B -DskipTests spring-boot:build-image \
+            -Dspring-boot.build-image.imageName="${IMAGE_NAME}:${{ steps.tag.outputs.tag }}"
+
+      - name: Configure AWS credentials (OIDC)
+        if: vars.AWS_CI_PUSH_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        if: vars.AWS_CI_PUSH_ROLE_ARN != ''
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Authenticate to Google Cloud (WIF)
+        if: vars.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_PUSH_SA_EMAIL }}
+
+      - name: Set up gcloud
+        if: vars.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        if: vars.GCP_WIF_PROVIDER != ''
+        run: gcloud auth configure-docker asia-northeast3-docker.pkg.dev --quiet
+
+      - name: Push same image to ECR and Artifact Registry
+        id: push
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          AWS_ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          HAS_GCP: ${{ vars.GCP_WIF_PROVIDER != '' }}
+        run: |
+          pushed=false
+          if [ -n "$AWS_ECR_REGISTRY" ]; then
+            docker tag "${IMAGE_NAME}:${TAG}" "${AWS_ECR_REGISTRY}/${IMAGE_NAME}:${TAG}"
+            docker push "${AWS_ECR_REGISTRY}/${IMAGE_NAME}:${TAG}"
+            pushed=true
+          else
+            echo "::notice::AWS_CI_PUSH_ROLE_ARN not set - skipping ECR push"
+          fi
+          if [ "$HAS_GCP" = "true" ] && [ -n "$GCP_AR_REGISTRY" ]; then
+            docker tag "${IMAGE_NAME}:${TAG}" "${GCP_AR_REGISTRY}/${IMAGE_NAME}:${TAG}"
+            docker push "${GCP_AR_REGISTRY}/${IMAGE_NAME}:${TAG}"
+          else
+            echo "::notice::GCP_WIF_PROVIDER / GCP_AR_REGISTRY not set - skipping Artifact Registry push"
+          fi
+          echo "pushed=${pushed}" >> "$GITHUB_OUTPUT"
+
+  update-gitops-tag:
+    needs: build-and-dual-push
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.build-and-dual-push.outputs.tag }}
+      PUSHED: ${{ needs.build-and-dual-push.outputs.pushed }}
+      OVERLAY: ${{ inputs.overlay || 'aws-dev' }}
+      GITOPS_REPO: ${{ vars.GITOPS_REPO }}
+      GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+    steps:
+      - name: Update newTag in GitOps overlay
+        run: |
+          if [ -z "$GITOPS_TOKEN" ] || [ -z "$GITOPS_REPO" ]; then
+            echo "::notice::GITOPS_TOKEN or vars.GITOPS_REPO not configured - skipping GitOps tag update"
+            exit 0
+          fi
+          if [ "$PUSHED" != "true" ]; then
+            echo "::notice::Image was not pushed to ECR - not updating GitOps tag"
+            exit 0
+          fi
+          git clone -q "https://x-access-token:${GITOPS_TOKEN}@github.com/${GITOPS_REPO}.git" gitops
+          cd gitops
+          file="overlays/${OVERLAY}/kustomization.yaml"
+          test -f "$file" || { echo "::error::$file not found"; exit 1; }
+          sed -i -E "s|^(\s*newTag:\s*).*$|\1${TAG}|" "$file"
+          if git diff --quiet; then echo "Tag already ${TAG}"; exit 0; fi
+          git config user.name "vetcore-ci"
+          git config user.email "vetcore-ci@users.noreply.github.com"
+          if [ "$OVERLAY" = "aws-prod" ]; then
+            branch="ci/${OVERLAY}-${TAG}"
+            git checkout -q -b "$branch"
+            git commit -qam "chore(${OVERLAY}): bump was image to ${TAG}"
+            git push -q origin "$branch"
+            GH_TOKEN="$GITOPS_TOKEN" gh pr create -R "$GITOPS_REPO" --base main --head "$branch" \
+              --title "chore(${OVERLAY}): bump was image to ${TAG}" \
+              --body "Automated by ${GITHUB_REPOSITORY}@${GITHUB_SHA}. Approve to let Argo CD sync."
+          else
+            git commit -qam "chore(${OVERLAY}): bump was image to ${TAG}"
+            git push -q origin HEAD:main
+          fi
