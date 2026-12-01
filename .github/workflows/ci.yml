@@ -2,9 +2,18 @@
 # - pull_request(main): build-and-test only (no push)
 # - push(main) / workflow_dispatch: build-and-test -> build-and-dual-push (ECR + Artifact Registry) -> update-gitops-tag
 # Image tag is immutable: sha-<7char>. Never "latest".
+#
+# [인수인계 요약]
+# - 이 파일이 VetCore WAS의 "실제" CI/CD 파이프라인입니다. (maven-build/gradle-build/deploy-and-test-cluster는 원본 PetClinic 잔존 워크플로)
+# - PR: 빌드·테스트만 수행해 main 품질을 지키고, 레지스트리에는 아무것도 올리지 않습니다.
+# - main push / 수동 실행: 이미지 1회 빌드 → AWS ECR + GCP Artifact Registry 동시 푸시(멀티클라우드 DR 대비) → GitOps 저장소 이미지 태그 갱신.
+# - 태그는 커밋 SHA 기반 불변 태그(sha-xxxxxxx)만 사용합니다. latest를 쓰면 어떤 코드가 배포됐는지 추적·롤백이 불가능해지기 때문입니다.
+# - 클라우드 인증은 장기 키 없이 OIDC(AWS) / Workload Identity Federation(GCP)으로만 합니다.
+# - 변수(vars.*)가 비어 있으면 해당 클라우드 단계는 건너뛰도록 설계되어, 포크/초기 저장소에서도 실패하지 않습니다.
 
 name: VetCore CI
 
+# 트리거: main 대상 PR, main push, 그리고 Actions 탭에서 수동 실행(workflow_dispatch)
 on:
   pull_request:
     branches: [main]
@@ -12,43 +21,55 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      # 수동 실행 시 어느 GitOps 오버레이(환경)의 태그를 갱신할지 선택. 기본값은 개발 환경(aws-dev).
       overlay:
         description: "GitOps overlay to update"
         type: choice
         options: [aws-dev, aws-prod]
         default: aws-dev
 
+# 최소 권한 원칙: 코드 읽기 + OIDC 토큰 발급(id-token: write)만 허용. OIDC 토큰은 AWS/GCP 키리스 인증에 필요합니다.
 permissions:
   contents: read
   id-token: write
 
+# 같은 ref에서 중복 실행 방지. PR은 새 커밋이 오면 이전 실행을 취소(비용 절감),
+# main push는 취소하지 않아 모든 커밋의 이미지가 끝까지 빌드·배포되도록 합니다.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # 레지스트리 내 이미지 저장소 경로(ECR/AR 공통)
   IMAGE_NAME: vetcore/was
+  # AWS 주 리전(서울)
   AWS_REGION: ap-northeast-2
+  # GCP Artifact Registry 주소(예: asia-northeast3-docker.pkg.dev/<프로젝트>/<저장소>). 저장소 Variables에서 주입.
   GCP_AR_REGISTRY: ${{ vars.GCP_AR_REGISTRY }}
 
 jobs:
+  # 1단계: 컴파일 + 단위/통합 테스트. 모든 트리거에서 실행되며, 실패하면 이후 단계가 진행되지 않습니다.
   build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # 프로젝트 기준 JDK 17(Temurin). Maven 로컬 저장소를 캐시해 의존성 다운로드 시간을 줄입니다.
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: "17"
           distribution: temurin
           cache: maven
+      # verify = 컴파일 + 테스트 + 포맷/체크스타일 검증. -B는 배치 모드(로그 간결화).
       - name: Maven compile + test
         run: ./mvnw -B verify
 
+  # 2단계: 이미지 빌드 및 두 클라우드 레지스트리에 푸시. PR에서는 실행되지 않습니다(검증 안 된 이미지 유출 방지).
   build-and-dual-push:
     needs: build-and-test
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # 다음 잡(update-gitops-tag)에 태그와 ECR 푸시 성공 여부를 넘겨줍니다.
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       pushed: ${{ steps.push.outputs.pushed }}
@@ -61,16 +82,22 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # 불변 태그 생성: 커밋 SHA 앞 7자리 → sha-abc1234 형태
       - name: Compute immutable tag
         id: tag
         run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # No Dockerfile in this repo: build the OCI image once with Spring Boot buildpacks.
+      # 이 저장소에는 Dockerfile이 없으므로 Spring Boot Buildpacks로 OCI 이미지를 "한 번만" 빌드합니다.
+      # 같은 이미지를 두 레지스트리에 푸시해야 AWS/GCP 간 배포 결과가 동일하게 보장됩니다.
+      # 테스트는 1단계에서 이미 통과했으므로 -DskipTests로 중복 실행을 생략합니다.
       - name: Build image once (spring-boot:build-image)
         run: |
           ./mvnw -B -DskipTests spring-boot:build-image \
             -Dspring-boot.build-image.imageName="${IMAGE_NAME}:${{ steps.tag.outputs.tag }}"
 
+      # AWS 인증(OIDC): 저장소 변수 AWS_CI_PUSH_ROLE_ARN의 IAM 역할을 임시 자격증명으로 맡습니다. 장기 Access Key 불필요.
+      # 변수가 비어 있으면 AWS 관련 단계 전체를 건너뜁니다.
       - name: Configure AWS credentials (OIDC)
         if: vars.AWS_CI_PUSH_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
@@ -78,11 +105,13 @@ jobs:
           role-to-assume: ${{ vars.AWS_CI_PUSH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
+      # ECR 로그인. 출력값 registry(계정별 ECR 주소)를 푸시 단계에서 사용하므로 별도 변수로 주소를 관리할 필요가 없습니다.
       - name: Login to Amazon ECR
         id: ecr
         if: vars.AWS_CI_PUSH_ROLE_ARN != ''
         uses: aws-actions/amazon-ecr-login@v2
 
+      # GCP 인증(Workload Identity Federation): GitHub OIDC 토큰을 GCP 서비스 계정 권한으로 교환. 서비스 계정 키 파일 불필요.
       - name: Authenticate to Google Cloud (WIF)
         if: vars.GCP_WIF_PROVIDER != ''
         uses: google-github-actions/auth@v2
@@ -90,14 +119,19 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_CI_PUSH_SA_EMAIL }}
 
+      # gcloud CLI 설치(다음 단계의 docker 인증 헬퍼 설정에 필요)
       - name: Set up gcloud
         if: vars.GCP_WIF_PROVIDER != ''
         uses: google-github-actions/setup-gcloud@v2
 
+      # docker가 서울 리전(asia-northeast3) Artifact Registry에 푸시할 수 있도록 인증 헬퍼 등록
       - name: Configure Docker for Artifact Registry
         if: vars.GCP_WIF_PROVIDER != ''
         run: gcloud auth configure-docker asia-northeast3-docker.pkg.dev --quiet
 
+      # 동일 이미지를 ECR / AR에 각각 태깅 후 푸시.
+      # - 설정이 없는 클라우드는 ::notice::만 남기고 건너뜀(파이프라인 실패 아님).
+      # - pushed=true는 "ECR 푸시 성공" 기준입니다. 주 운영(AWS)에 이미지가 없으면 GitOps 태그를 바꾸면 안 되기 때문입니다.
       - name: Push same image to ECR and Artifact Registry
         id: push
         env:
@@ -121,16 +155,26 @@ jobs:
           fi
           echo "pushed=${pushed}" >> "$GITHUB_OUTPUT"
 
+  # 3단계: GitOps 저장소의 Kustomize 오버레이 newTag를 새 이미지 태그로 갱신 → Argo CD가 감지해 배포.
+  # CI는 클러스터에 직접 접근하지 않습니다(Pull 방식 GitOps). 배포 이력은 GitOps 저장소 커밋으로 남습니다.
   update-gitops-tag:
     needs: build-and-dual-push
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.build-and-dual-push.outputs.tag }}
       PUSHED: ${{ needs.build-and-dual-push.outputs.pushed }}
+      # push 트리거에는 inputs가 없으므로 기본값 aws-dev 사용
       OVERLAY: ${{ inputs.overlay || 'aws-dev' }}
+      # 대상 GitOps 저장소(owner/name). 저장소 Variables에서 주입.
       GITOPS_REPO: ${{ vars.GITOPS_REPO }}
+      # GitOps 저장소 쓰기용 fine-grained PAT. secrets는 if:에서 직접 비교할 수 없어 env로 받아 셸에서 존재 여부를 확인합니다.
       GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
     steps:
+      # 동작 규칙:
+      # - 토큰/저장소 미설정 또는 ECR 미푸시 → 성공(exit 0)으로 조용히 건너뜀
+      # - aws-dev: main에 직접 커밋·푸시 → Argo CD 자동 동기화
+      # - aws-prod: 별도 브랜치 + PR 생성 → 사람이 승인해야 운영 반영(운영 변경 통제)
+      # - 이미 같은 태그면 변경 없음으로 종료(멱등)
       - name: Update newTag in GitOps overlay
         run: |
           if [ -z "$GITOPS_TOKEN" ] || [ -z "$GITOPS_REPO" ]; then

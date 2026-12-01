@@ -104,6 +104,23 @@ SPRING_PROFILES_ACTIVE=mysql ./mvnw spring-boot:run
 
 ECR 레지스트리 주소는 `amazon-ecr-login` 출력으로 얻으므로 별도 변수가 필요 없습니다. 기존 `maven-build.yml`·`gradle-build.yml`·`deploy-and-test-cluster.yml`은 원본 PetClinic 워크플로입니다.
 
+## 디렉터리 / 파일 역할 요약
+
+| 경로 | 역할 |
+| :--- | :--- |
+| `src/main/java/` | Spring Boot 애플리케이션 코드 (`owner`·`vet`·`system` 원본 + `account`·`reservation`·`mail` 확장) |
+| `src/main/resources/application*.properties` | 공통(H2 기본) / `mysql` / `postgres` 프로파일 설정 (파일 내 한국어 주석 참고) |
+| `src/main/resources/db/` | DB별 멱등 `schema.sql`·`data.sql` (Flyway 미사용) |
+| `src/main/resources/templates/`, `static/`, `messages/`, `mail/` | Thymeleaf 화면, 정적 리소스, 다국어 메시지, 메일 템플릿 |
+| `src/test/` | 단위·통합 테스트 |
+| `src/checkstyle/` | nohttp Checkstyle 규칙 |
+| `.github/workflows/` | CI/CD 워크플로 (자세한 내용: [`.github/workflows/README.md`](.github/workflows/README.md)) |
+| `pom.xml`, `mvnw` / `build.gradle`, `gradlew` | Maven(주 경로) / Gradle 빌드 정의 및 래퍼 |
+| `docker-compose.yml` | 로컬 개발용 MySQL·PostgreSQL 컨테이너 |
+| `k8s/` | 원본 PetClinic 샘플 매니페스트 (실제 배포는 GitOps 저장소) |
+| `.devcontainer/`, `.gitpod.yml` | 개발 컨테이너 / Gitpod 환경 (원본 PetClinic) |
+| `docs/` | 기획서·DB 설계·기능 명세·아키텍처 제안·운영 문서 |
+
 ## 레거시 폴더 참고
 
 - `app/k8s/` (`db.yml`, `petclinic.yml`)는 원본 Spring PetClinic 저장소에 포함된 샘플 매니페스트입니다.

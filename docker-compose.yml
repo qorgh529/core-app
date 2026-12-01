@@ -1,16 +1,24 @@
+# [인수인계] 로컬 개발용 DB 컨테이너 정의입니다(운영 배포에는 사용하지 않음).
+# 사용 예: docker compose up mysql  →  SPRING_PROFILES_ACTIVE=mysql ./mvnw spring-boot:run
+# 아래 계정/비밀번호(petclinic)는 로컬 전용 공개 기본값이며 application-*.properties 기본값과 일치합니다.
 services:
+  # MySQL: VetCore 운영 DB 엔진과 맞춘 로컬 DB (mysql 프로파일)
   mysql:
     image: mysql:9.7
     ports:
       - "3306:3306"
     environment:
+      # root 비밀번호 없이 기동(로컬 편의용)
       - MYSQL_ROOT_PASSWORD=
       - MYSQL_ALLOW_EMPTY_PASSWORD=true
+      # 앱이 접속할 사용자/DB
       - MYSQL_USER=petclinic
       - MYSQL_PASSWORD=petclinic
       - MYSQL_DATABASE=petclinic
     volumes:
+      # ./conf.d 의 MySQL 추가 설정을 읽기 전용으로 마운트
       - "./conf.d:/etc/mysql/conf.d:ro"
+  # PostgreSQL: 원본 PetClinic 호환용 (postgres 프로파일)
   postgres:
     image: postgres:18.4
     ports:

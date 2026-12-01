@@ -1,8 +1,13 @@
 # This workflow will build a Java project with Gradle, and cache/restore any dependencies to improve the workflow execution time
 # For more information see: https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-java-with-gradle
+#
+# [인수인계] 원본 Spring PetClinic 잔존 워크플로입니다.
+# - 목적: Gradle 빌드 경로(build.gradle)도 깨지지 않았는지 확인
+# - 주 검증·배포 경로는 Maven 기반 ci.yml입니다. 이 워크플로는 이미지 빌드/배포를 하지 않습니다.
 
 name: Java CI with Gradle
 
+# main push 및 main 대상 PR에서 실행
 on:
   push:
     branches: [ main ]
@@ -13,19 +18,23 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    # JDK 버전 매트릭스(현재 17 하나). 버전 추가 시 여러 JDK에서 병렬 검증 가능
     strategy:
       matrix:
         java: [ '17' ]
 
     steps:
       - uses: actions/checkout@v4
+      # 참고: cache 값이 maven으로 되어 있는 것은 원본 그대로이며, Gradle 캐시는 아래 setup-gradle이 담당합니다.
       - name: Set up JDK ${{matrix.java}}
         uses: actions/setup-java@v4
         with:
           java-version: ${{matrix.java}}
           distribution: 'adopt'
           cache: maven
+      # Gradle 설치 및 의존성/빌드 캐시 설정
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+      # 컴파일 + 테스트 + check(포맷·Checkstyle) 수행
       - name: Build with Gradle
         run: ./gradlew build
