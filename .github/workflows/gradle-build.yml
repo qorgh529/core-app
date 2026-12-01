@@ -1,5 +1,5 @@
-# This workflow will build a Java project with Gradle, and cache/restore any dependencies to improve the workflow execution time
-# For more information see: https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-java-with-gradle
+# Gradle로 Java 프로젝트를 빌드하고, 의존성을 캐시/복원해 워크플로 실행 시간을 줄입니다.
+# 자세한 내용: https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-java-with-gradle
 #
 # [인수인계] 원본 Spring PetClinic 잔존 워크플로입니다.
 # - 목적: Gradle 빌드 경로(build.gradle)도 깨지지 않았는지 확인
