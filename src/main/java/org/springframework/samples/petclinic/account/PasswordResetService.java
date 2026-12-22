@@ -4,12 +4,15 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.samples.petclinic.mail.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PasswordResetService {
@@ -30,14 +33,17 @@ public class PasswordResetService {
 
 	private final PasswordEncoder encoder;
 
-	private final FindByIndexNameSessionRepository<? extends Session> sessions;
+	private final ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessionsProvider;
 
 	private final Clock clock;
+
+	private final TransactionTemplate transactions;
 
 	public PasswordResetService(UserEmailRepository emails, AppUserRepository users, AccountTokenService tokens,
 			AccountTokenRepository tokenRows, MailComposer composer, MailOutboxService outbox,
 			MailProperties properties, PasswordEncoder encoder,
-			FindByIndexNameSessionRepository<? extends Session> sessions, Clock clock) {
+			ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessionsProvider, Clock clock,
+			PlatformTransactionManager manager) {
 		this.emails = emails;
 		this.users = users;
 		this.tokens = tokens;
@@ -46,8 +52,9 @@ public class PasswordResetService {
 		this.outbox = outbox;
 		this.properties = properties;
 		this.encoder = encoder;
-		this.sessions = sessions;
+		this.sessionsProvider = sessionsProvider;
 		this.clock = clock;
+		this.transactions = new TransactionTemplate(manager);
 	}
 
 	@Transactional
@@ -75,10 +82,22 @@ public class PasswordResetService {
 		});
 	}
 
-	@Transactional
+	/**
+	 * Hashes the new password outside the transaction. Inside it the hash would run while
+	 * holding both a pooled DB connection and the user's row lock ({@code FOR UPDATE}).
+	 * The token is checked once before hashing so invalid links never spend CPU on
+	 * BCrypt, and checked again under the lock because it may be consumed in between.
+	 */
 	public boolean reset(String raw, String password) {
 		if (password == null || password.length() < 8 || password.length() > 64)
 			return false;
+		if (this.tokens.findValid(raw, TokenPurpose.RESET_PASSWORD).isEmpty())
+			return false;
+		String encoded = this.encoder.encode(password);
+		return Boolean.TRUE.equals(this.transactions.execute(status -> apply(raw, encoded)));
+	}
+
+	private boolean apply(String raw, String encoded) {
 		var candidate = this.tokens.findValid(raw, TokenPurpose.RESET_PASSWORD);
 		if (candidate.isEmpty())
 			return false;
@@ -86,10 +105,13 @@ public class PasswordResetService {
 		var token = this.tokens.consume(raw, TokenPurpose.RESET_PASSWORD);
 		if (token.isEmpty())
 			return false;
-		user.setPassword(this.encoder.encode(password));
+		user.setPassword(encoded);
 		this.users.save(user);
 		this.tokenRows.invalidateUnused(user.getId(), TokenPurpose.RESET_PASSWORD, LocalDateTime.now(this.clock));
-		this.sessions.findByPrincipalName(user.getUsername()).keySet().forEach(this.sessions::deleteById);
+		FindByIndexNameSessionRepository<? extends Session> sessions = this.sessionsProvider.getIfAvailable();
+		if (sessions != null) {
+			sessions.findByPrincipalName(user.getUsername()).keySet().forEach(sessions::deleteById);
+		}
 		return true;
 	}
 

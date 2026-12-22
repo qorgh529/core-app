@@ -1,127 +1,216 @@
-# VetCore Application (`bespin-CORE/app`)
+# VetCore App
 
-Spring PetClinic을 기반으로 확장한 **VetCore 희귀질환 치료 예약 플랫폼**의 Spring Boot 애플리케이션 저장소입니다.
+> **안내**: 5인 팀 최종 프로젝트 VetCore의 코드를 팀원 동의를 받아 옮긴 사본입니다.
+>
+> - 원본: [bespin-CORE/app](https://github.com/bespin-CORE/app) (기준 커밋 [`4927f44`](https://github.com/bespin-CORE/app/commit/4927f449b3f5b04792fa380ff7f40dfd18a32fd3))
+> - 기간: 2026.11~2026.12
+> - 담당([qorgh529](https://github.com/qorgh529)): CI/CD, GitOps, 모니터링, 로그, 알림 / 비용 관리는 공동
+> - 함께 보기: [core-infra](https://github.com/qorgh529/core-infra) · [core-gitops](https://github.com/qorgh529/core-gitops)
+> - 이 사본에서는 GitHub Actions를 꺼 두었습니다. 워크플로 파일은 팀 레포에서 쓰던 그대로입니다.
 
-## 프로젝트 개요
+## 프로젝트 요약
 
-- **기반 구조:** 원본 패키지 `org.springframework.samples.petclinic` (`model`, `owner`, `system`, `vet`)을 유지하면서 VetCore 도메인 패키지를 확장합니다.
-- **도메인 확장 패키지:**
-  - `account`: 이메일 아이디 회원가입·소유 확인(`/verify-email`), 비밀번호 재설정(`/password/forgot`, `/password/reset`), 회원/스태프 인증 및 권한 관리 (Spring Security)
-  - `reservation`: 희귀질환 치료 예약 접수·조회·변경·취소 (비즈니스 타임존 `Asia/Seoul`)
-  - `mail`: 이메일 인증·비밀번호 재설정·예약 알림 메일(`mail_outbox` 기반 재시도 발송, 운영 환경 변수 `VETCORE_MAIL_*` 및 DR 스케줄링 제어 연계)
-- **스키마 관리:** Flyway를 사용하지 않고 `src/main/resources/db/${database}/schema.sql`·`data.sql`의 멱등(idempotent) SQL로 스키마를 관리합니다.
+VetCore는 희귀질환 반려동물 진료 예약 플랫폼입니다. [Spring PetClinic](https://github.com/spring-projects/spring-petclinic)을 바탕으로 예약 기능을 더했고, 이 레포에는 애플리케이션 코드와 이미지 빌드 설정이 있습니다.
 
-## 기술 스택 및 요구 사양
+- **구성**: web(Nginx) + was(Spring Boot), Gradle 빌드
+- **예약 동시성**: UNIQUE 키와 조건부 UPDATE로 정원 초과와 중복 예약을 막습니다. 20석을 100명이 동시에 예약한 시험에서 초과·중복 0건이었습니다.
+- **CI**: GitHub Actions에서 한 번 빌드한 이미지를 ECR과 Artifact Registry에 같은 커밋 태그로 push하고, gitops 레포에 태그 갱신 PR을 만듭니다. 인증은 keyless(OIDC·WIF)입니다. ([ci.yml](.github/workflows/ci.yml))
+- **실행 환경**: AWS 서울(EKS)이 Primary, GCP 서울(GKE)이 Pilot Light DR입니다.
 
-| 항목 | 버전 / 구성 | 비고 |
-| :--- | :--- | :--- |
-| **Java** | Java 17+ | `pom.xml` (`java.version=17`), `build.gradle` (Toolchain 17) |
-| **Framework** | Spring Boot `4.1.0` | `webmvc`, `data-jpa`, `thymeleaf`, `security`, `validation`, `cache` |
-| **Database** | H2 (로컬 기본) / MySQL 8.4 (`mysql` 프로파일) | `mysql-connector-j`, `application-mysql.properties` |
-| **Session** | Spring Session JDBC (`spring-boot-starter-session-jdbc`) | DB 기반 세션 공유(`server.servlet.session.timeout=30m`), 스키마는 `schema.sql` 관리 |
-| **Observability** | Spring Boot Actuator + Micrometer Prometheus | `health`, `info`, `prometheus` 노출 → Grafana + VictoriaMetrics 연계 |
-| **Build / Quality** | Maven Wrapper (`./mvnw`, 현재 주 검증 경로) & Gradle Wrapper (`./gradlew`) | `spring-javaformat`, `checkstyle` (`nohttp-checkstyle`) |
+아래는 팀 README 내용입니다. 원본 Spring PetClinic 문서를 바탕으로 하며, 현재 코드(Gradle, `docker/` 이미지 빌드)와 다른 설명은 고쳤습니다. 빌드 배지와 Gitpod·Codespaces 링크는 원본 Spring PetClinic의 것입니다.
 
-## 로컬 실행 및 테스트 명령
+---
 
-Maven(`pom.xml`)과 Gradle(`build.gradle`)이 함께 구성되어 있으며, 현재 CI·로컬 주 검증 경로는 Maven Wrapper입니다.
+# Spring PetClinic Sample Application [![Build Status](https://github.com/spring-projects/spring-petclinic/actions/workflows/maven-build.yml/badge.svg)](https://github.com/spring-projects/spring-petclinic/actions/workflows/maven-build.yml)[![Build Status](https://github.com/spring-projects/spring-petclinic/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/spring-projects/spring-petclinic/actions/workflows/gradle-build.yml)
 
-### Maven (권장)
-```sh
-# 기본 H2 인메모리 DB로 로컬 실행 (http://localhost:8080)
-./mvnw spring-boot:run
+[![Open in Gitpod](https://gitpod.io/button/open-in-gitpod.svg)](https://gitpod.io/#https://github.com/spring-projects/spring-petclinic) [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://github.com/codespaces/new?hide_repo_select=true&ref=main&repo=7517918)
 
-# MySQL 프로파일로 실행
-SPRING_PROFILES_ACTIVE=mysql ./mvnw spring-boot:run
+## Understanding the Spring Petclinic application with a few diagrams
 
-# 컴파일 및 전체 테스트 실행
-./mvnw test
+See the presentation here:  
+[Spring Petclinic Sample Application (legacy slides)](https://speakerdeck.com/michaelisvy/spring-petclinic-sample-application?slide=20)
 
-# 코드 포맷 자동 정리 (spring-javaformat)
-./mvnw spring-javaformat:apply
+> **Note:** These slides refer to a legacy, pre–Spring Boot version of Petclinic and may not reflect the current Spring Boot–based implementation.  
+> For up-to-date information, please refer to this repository and its documentation.
+
+
+## Run Petclinic locally
+
+Spring Petclinic is a [Spring Boot](https://spring.io/guides/gs/spring-boot) application built using [Gradle](https://spring.io/guides/gs/gradle/).
+JDK 17 is used for the build (Gradle toolchain), and the application can run with Java 17 or newer.
+
+You first need to clone the project locally:
+
+```bash
+git clone https://github.com/qorgh529/core-app.git
+cd core-app
 ```
+You can start the application on the command-line as follows:
 
-### Gradle
-```sh
-# 로컬 실행
+```bash
 ./gradlew bootRun
-
-# 포맷·Checkstyle·테스트 일괄 검증
-./gradlew clean check
 ```
 
-## 필수 환경 변수
+You can then access the Petclinic at <http://localhost:8080/>.
 
-실제 시크릿·도메인·이메일은 저장소에 커밋하지 않으며, 운영 환경에서는 AWS Secrets Manager / GCP Secret Manager와 External Secrets Operator(ESO)를 통해 주입합니다.
+<img width="1042" alt="petclinic-screenshot" src="https://cloud.githubusercontent.com/assets/838318/19727082/2aee6d6c-9b8e-11e6-81fe-e889a5ddfded.png">
 
-| 구분 | 환경 변수 | 예시 (플레이스홀더) | 설명 |
-| :--- | :--- | :--- | :--- |
-| **프로파일** | `SPRING_PROFILES_ACTIVE` | `mysql` (DR: `mysql,dr`) | 운영 DB 및 DR 프로파일 활성화 |
-| **DB** | `MYSQL_URL` | `jdbc:mysql://<DB_HOST>:3306/petclinic?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Seoul` | MySQL 8.4 JDBC 접속 주소 |
-| **DB** | `MYSQL_USER` | `<DB_USERNAME>` | 애플리케이션 DB 사용자 |
-| **DB** | `MYSQL_PASS` | `<DB_PASSWORD>` | 애플리케이션 DB 비밀번호 |
-| **메일** | `VETCORE_MAIL_ENABLED` | `true` (dev/DR: `false`) | 예약 알림 메일 발송 활성화 여부 |
-| **메일** | `VETCORE_MAIL_BASE_URL` | `https://vetcore.example.com` | 메일 본문 링크 기준 URL |
-| **메일** | `VETCORE_MAIL_DOMAIN` | `vetcore.example.com` | 발신 도메인 |
-| **메일** | `MAIL_USERNAME` | `<SMTP_USERNAME>` | SMTP 인증 계정 (Secret 주입) |
-| **메일** | `MAIL_PASSWORD` | `<SMTP_PASSWORD>` | SMTP 앱 비밀번호 (Secret 주입) |
-| **DR 제어** | `VETCORE_SCHEDULING_ENABLED` | `true` (GCP DR 대기: `false`) | DR 환경에서 배치/대기 메일 스케줄링 중지 |
-| **초기 스태프** | `PETCLINIC_STAFF_USERNAME` | `<STAFF_USERNAME>` | 최초 기동 시 스태프 계정 생성용 (선택) |
-| **초기 스태프** | `PETCLINIC_STAFF_PASSWORD` | `<STAFF_PASSWORD>` | 최초 기동 시 스태프 비밀번호 (선택) |
+You can, of course, run Petclinic in your favorite IDE.
+See below for more details.
 
-## 포트 및 헬스체크 / 메트릭
+## Building a Container
 
-- **외부 공개 앱 포트:** `8080` (`443 TLS -> Nginx(80) -> WAS(8080)` 경로로만 공개)
-- **관리 포트 분리 목표:** `8081` (`MANAGEMENT_SERVER_PORT=8081`, 클러스터 내부 프로브 및 Prometheus 스크래핑 전용, 외부 Service·Nginx 비노출)
-- **Actuator 노출 범위:** `health`, `info`, `prometheus` 외 엔드포인트 비노출 (`MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS=never`)
-- **프로브 및 메트릭 경로:**
-  - Kubernetes 프로브: `/actuator/health/liveness`, `/actuator/health/readiness` (Nginx 편의 경로 `/healthz` 및 내부 `/livez`, `/readyz`)
-  - Prometheus 메트릭: `/actuator/prometheus` (Prometheus Agent → 기존 DR VPN 사설망 경유 GCP 중앙 VictoriaMetrics `remote_write`)
+The WEB (Nginx) and WAS (Spring Boot) images have separate Dockerfiles. Build both from the repository root:
 
-## 컨테이너 빌드 및 CI/CD 흐름 (`.github/workflows/ci.yml`)
+```bash
+docker build -f docker/was/Dockerfile -t vetcore/was:local .
+docker build -f docker/web/Dockerfile -t vetcore/web:local .
+```
 
-| 트리거 | 실행 Job |
-| :--- | :--- |
-| `pull_request` → `main` | `build-and-test` (`./mvnw -B verify`, JDK 17) — 이미지 푸시 없음 |
-| `push` → `main` | `build-and-test` → `build-and-dual-push` → `update-gitops-tag` (`overlays/aws-dev`) |
-| `workflow_dispatch` | 위와 동일, 대상 overlay `aws-dev` / `aws-prod` 선택 |
+## Running the Container Image
 
-1. **불변 이미지 태그:** `sha-<커밋 SHA 7자리>` (예: `vetcore/was:sha-ab79eea`). GitOps에 `latest` 같은 유동 태그는 쓰지 않습니다.
-2. **1회 빌드·이중 푸시:** 레포에 Dockerfile이 없어 `spring-boot:build-image`(Buildpacks)로 이미지를 한 번 만들고, 같은 이미지를 AWS ECR(`<ECR 레지스트리>/vetcore/was:sha-…`, AWS OIDC)와 GCP Artifact Registry(`${GCP_AR_REGISTRY}/vetcore/was:sha-…`, GCP WIF)에 푸시합니다. 장기 키는 쓰지 않습니다(`id-token: write`).
-3. **GitOps 태그 갱신:** `vars.GITOPS_REPO`의 `overlays/<overlay>/kustomization.yaml` `newTag`를 바꿉니다. `aws-dev`는 `main`에 바로 커밋·푸시, `aws-prod`는 PR을 열어 승인 후 Argo CD가 동기화합니다.
-4. **미설정 시 동작:** 아래 변수/시크릿이 없으면 해당 클라우드 푸시·GitOps 갱신 단계를 건너뛰고 notice만 남깁니다(워크플로 실패 없음). ECR 푸시가 안 되면 GitOps 태그도 바꾸지 않습니다.
+```bash
+docker run -p 8080:8080 vetcore/was:local
+```
 
-### 필요한 GitHub Variables / Secrets
+## In case you find a bug/suggested improvement for Spring Petclinic
 
-| 종류 | 이름 | 예시 / 용도 |
-| :--- | :--- | :--- |
-| Variable | `AWS_CI_PUSH_ROLE_ARN` | `core-infra` `modules/aws/registry`의 CI 푸시 역할 ARN (OIDC) |
-| Variable | `GCP_WIF_PROVIDER` | `projects/<번호>/locations/global/workloadIdentityPools/<풀>/providers/<공급자>` |
-| Variable | `GCP_CI_PUSH_SA_EMAIL` | `modules/gcp/registry`의 CI 푸시 SA 이메일 |
-| Variable | `GCP_AR_REGISTRY` | `asia-northeast3-docker.pkg.dev/<프로젝트>/<저장소>` |
-| Variable | `GITOPS_REPO` | `bespin-CORE/gitops` 또는 `qorgh529/core-gitops` |
-| Secret | `GITOPS_TOKEN` | GitOps 레포 `contents:write`·`pull_requests:write` 권한의 fine-grained PAT |
+Our issue tracker is available [here](https://github.com/spring-projects/spring-petclinic/issues).
 
-ECR 레지스트리 주소는 `amazon-ecr-login` 출력으로 얻으므로 별도 변수가 필요 없습니다. 기존 `maven-build.yml`·`gradle-build.yml`·`deploy-and-test-cluster.yml`은 원본 PetClinic 워크플로입니다.
+## Database configuration
 
-## 디렉터리 / 파일 역할 요약
+In its default configuration, Petclinic uses an in-memory database (H2) which
+gets populated at startup with data.
 
-| 경로 | 역할 |
-| :--- | :--- |
-| `src/main/java/` | Spring Boot 애플리케이션 코드 (`owner`·`vet`·`system` 원본 + `account`·`reservation`·`mail` 확장) |
-| `src/main/resources/application*.properties` | 공통(H2 기본) / `mysql` / `postgres` 프로파일 설정 (파일 내 한국어 주석 참고) |
-| `src/main/resources/db/` | DB별 멱등 `schema.sql`·`data.sql` (Flyway 미사용) |
-| `src/main/resources/templates/`, `static/`, `messages/`, `mail/` | Thymeleaf 화면, 정적 리소스, 다국어 메시지, 메일 템플릿 |
-| `src/test/` | 단위·통합 테스트 |
-| `src/checkstyle/` | nohttp Checkstyle 규칙 |
-| `.github/workflows/` | CI/CD 워크플로 (자세한 내용: [`.github/workflows/README.md`](.github/workflows/README.md)) |
-| `pom.xml`, `mvnw` / `build.gradle`, `gradlew` | Maven(주 경로) / Gradle 빌드 정의 및 래퍼 |
-| `docker-compose.yml` | 로컬 개발용 MySQL·PostgreSQL 컨테이너 |
-| `k8s/` | 원본 PetClinic 샘플 매니페스트 (실제 배포는 GitOps 저장소) |
-| `.devcontainer/`, `.gitpod.yml` | 개발 컨테이너 / Gitpod 환경 (원본 PetClinic) |
-| `docs/` | 기획서·DB 설계·기능 명세·아키텍처 제안·운영 문서 |
+A similar setup is provided for MySQL and PostgreSQL if a persistent database configuration is needed. Note that whenever the database type changes, the app needs to run with a different profile: `spring.profiles.active=mysql` for MySQL or `spring.profiles.active=postgres` for PostgreSQL. See the [Spring Boot documentation](https://docs.spring.io/spring-boot/how-to/properties-and-configuration.html#howto.properties-and-configuration.set-active-spring-profiles) for more detail on how to set the active profile.
 
-## 레거시 폴더 참고
+With the `mysql` profile, SQL initialization is off by default (`SPRING_SQL_INIT_MODE=never`). Set `SPRING_SQL_INIT_MODE=always` on the first run against an empty database to create the schema and seed data. Actuator listens on port 8081 in this profile.
 
-- `app/k8s/` (`db.yml`, `petclinic.yml`)는 원본 Spring PetClinic 저장소에 포함된 샘플 매니페스트입니다.
-- 실제 VetCore Kubernetes 배포 매니페스트(Web/WAS 분리, Kustomize 오버레이, ESO `ExternalSecret`)는 **`bespin-CORE/gitops`** 저장소에서 관리합니다.
+You can start MySQL or PostgreSQL locally with whatever installer works for your OS or use docker:
+
+```bash
+docker run -e MYSQL_USER=petclinic -e MYSQL_PASSWORD=petclinic -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=petclinic -p 3306:3306 mysql:9.7
+```
+
+or
+
+```bash
+docker run -e POSTGRES_USER=petclinic -e POSTGRES_PASSWORD=petclinic -e POSTGRES_DB=petclinic -p 5432:5432 postgres:18.4
+```
+
+Further documentation is provided for [MySQL](src/main/resources/db/mysql/petclinic_db_setup_mysql.txt)
+and [PostgreSQL](src/main/resources/db/postgres/petclinic_db_setup_postgres.txt).
+
+Instead of vanilla `docker` you can also use the provided `docker-compose.yml` file to start the database containers. Each one has a service named after the Spring profile:
+
+```bash
+docker compose up mysql
+```
+
+or
+
+```bash
+docker compose up postgres
+```
+
+## Test Applications
+
+At development time we recommend you use the test applications set up as `main()` methods in `PetClinicIntegrationTests` (using the default H2 database and also adding Spring Boot Devtools), `MysqlTestApplication` and `PostgresIntegrationTests`. These are set up so that you can run the apps in your IDE to get fast feedback and also run the same classes as integration tests against the respective database. The MySql integration tests use Testcontainers to start the database in a Docker container, and the Postgres tests use Docker Compose to do the same thing.
+
+## Compiling the CSS
+
+There are two stylesheets in `src/main/resources/static/resources/css`, and both are committed, so the application build does not compile CSS.
+
+- `vetcore.css` is generated from `src/main/tailwind` with the Tailwind CLI. See [src/main/tailwind/README.md](src/main/tailwind/README.md) for the command.
+- `petclinic.css` was generated from `petclinic.scss` in `src/main/scss`, combined with the [Bootstrap](https://getbootstrap.com/) library. The upstream Maven `css` profile that compiled it is not included in this repository.
+
+## Working with Petclinic in your IDE
+
+### Prerequisites
+
+The following items should be installed in your system:
+
+- JDK 17 (full JDK, not a JRE)
+- [Git command line tool](https://help.github.com/articles/set-up-git)
+- Your preferred IDE
+  - Eclipse with Gradle support (Buildship)
+  - [Spring Tools Suite](https://spring.io/tools) (STS)
+  - [IntelliJ IDEA](https://www.jetbrains.com/idea/)
+  - [VS Code](https://code.visualstudio.com)
+
+### Steps
+
+1. On the command line run:
+
+    ```bash
+    git clone https://github.com/qorgh529/core-app.git
+    ```
+
+1. Inside Eclipse or STS:
+
+    Open the project via `File -> Import -> Gradle -> Existing Gradle Project`, then select the root directory of the cloned repo. Run the application's main method by right-clicking on `PetClinicApplication` and choosing `Run As -> Java Application`.
+
+1. Inside IntelliJ IDEA:
+
+    In the main menu, choose `File -> Open` and select [build.gradle](build.gradle). Click on the `Open` button. Run the application by right-clicking on the `PetClinicApplication` main class and choosing `Run 'PetClinicApplication'`.
+
+1. Navigate to the Petclinic
+
+    Visit [http://localhost:8080](http://localhost:8080) in your browser.
+
+## Looking for something in particular?
+
+|Spring Boot Configuration | Class or Java property files  |
+|--------------------------|---|
+|The Main Class | [PetClinicApplication](src/main/java/org/springframework/samples/petclinic/PetClinicApplication.java) |
+|Properties Files | [application.properties](src/main/resources) |
+|Caching | [CacheConfiguration](src/main/java/org/springframework/samples/petclinic/system/CacheConfiguration.java) |
+
+## Interesting Spring Petclinic branches and forks
+
+The Spring Petclinic "main" branch in the [spring-projects](https://github.com/spring-projects/spring-petclinic)
+GitHub org is the "canonical" implementation based on Spring Boot and Thymeleaf. There are
+[quite a few forks](https://spring-petclinic.github.io/docs/forks.html) in the GitHub org
+[spring-petclinic](https://github.com/spring-petclinic). If you are interested in using a different technology stack to implement the Pet Clinic, please join the community there.
+
+## Interaction with other open-source projects
+
+One of the best parts about working on the Spring Petclinic application is that we have the opportunity to work in direct contact with many Open Source projects. We found bugs/suggested improvements on various topics such as Spring, Spring Data, Bean Validation and even Eclipse! In many cases, they've been fixed/implemented in just a few days.
+Here is a list of them:
+
+| Name | Issue |
+|------|-------|
+| Spring JDBC: simplify usage of NamedParameterJdbcTemplate | [SPR-10256](https://github.com/spring-projects/spring-framework/issues/14889) and [SPR-10257](https://github.com/spring-projects/spring-framework/issues/14890) |
+| Bean Validation / Hibernate Validator: simplify Maven dependencies and backward compatibility |[HV-790](https://hibernate.atlassian.net/browse/HV-790) and [HV-792](https://hibernate.atlassian.net/browse/HV-792) |
+| Spring Data: provide more flexibility when working with JPQL queries | [DATAJPA-292](https://github.com/spring-projects/spring-data-jpa/issues/704) |
+
+## Contributing
+
+The [issue tracker](https://github.com/spring-projects/spring-petclinic/issues) is the preferred channel for bug reports, feature requests and submitting pull requests.
+
+For pull requests, editor preferences are available in the [editor config](.editorconfig) for easy use in common text editors. Read more and download plugins at <https://editorconfig.org>. All commits must include a __Signed-off-by__ trailer at the end of each commit message to indicate that the contributor agrees to the Developer Certificate of Origin.
+For additional details, please refer to the blog post [Hello DCO, Goodbye CLA: Simplifying Contributions to Spring](https://spring.io/blog/2025/01/06/hello-dco-goodbye-cla-simplifying-contributions-to-spring).
+
+## License
+
+The Spring PetClinic sample application is released under version 2.0 of the [Apache License](https://www.apache.org/licenses/LICENSE-2.0). See [LICENSE.txt](LICENSE.txt).
+
+### 메일 설정
+
+신규 회원의 아이디는 25자 이하의 이메일이며 가입 후 인증 링크를 열어야 로그인할 수 있습니다. 기존 고객 계정 중 이메일 상태 행이 없는 계정과 직원 계정은 인증 없이 로그인합니다. 인증 메일 재요청은 로그인 화면에서 할 수 있습니다.
+
+메일은 기본적으로 꺼져 있으며 꺼진 상태에서 대기 행은 `SKIPPED`로 처리됩니다. 실제 발송을 사용할 때는 외부 시크릿 관리로 Gmail SMTP 계정과 앱 비밀번호를 공급하고, 공개 서비스 도메인을 링크 기준 주소로 지정합니다.
+
+| 환경 변수 | 설명 |
+| --- | --- |
+| `MAIL_USERNAME` | Gmail 발송 계정 |
+| `MAIL_PASSWORD` | 해당 계정의 앱 비밀번호 |
+| `VETCORE_MAIL_ENABLED` | 발송 사용 여부 (`true`일 때 계정과 비밀번호 필수, 기본 `false`) |
+| `VETCORE_MAIL_BASE_URL` | 메일 링크에 쓸 공개 기준 URL (기본 `http://localhost:8080`) |
+| `VETCORE_MAIL_DOMAIN` | Message-ID와 SMTP EHLO 도메인 (선택, 비우면 기준 URL 호스트) |
+
+중복 가입의 SQL 오류 메시지에 이메일이 노출되지 않도록 Hibernate JDBC 오류 로거의 WARN을 억제하므로 다른 JDBC WARN도 출력되지 않습니다.
+
+도메인을 바꿀 위치와 순서는 [서비스 도메인 변경 절차](docs/operations/domain-change.md)를 참고합니다.
+
+SMTP는 Gmail 587 포트와 STARTTLS를 사용합니다. 실제 발송과 AWS·GCP에서 해당 포트의 아웃바운드 연결, 스팸 분류는 별도 검증이 필요합니다. 로드밸런서와 프록시는 인증·재설정 링크의 쿼리 문자열을 로그에 남기지 않도록 설정해야 합니다.
